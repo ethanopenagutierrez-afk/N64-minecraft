@@ -7,6 +7,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
 
@@ -16,11 +17,41 @@ jobs:
           cat Makefile
 
       - name: Descargar libdragon
-        run: git clone --depth 1 --branch trunk https://github.com/DragonMinded/libdragon.git libdragon
+        run: git clone --depth 1 --recurse-submodules --shallow-submodules --branch trunk https://github.com/DragonMinded/libdragon.git libdragon
 
-      - name: Compilar (libdragon + juego)
+      - name: Preparar compilador de N64
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          docker run --rm --entrypoint bash -v "$PWD":/work -w /work ghcr.io/dragonminded/libdragon:latest -c "make -C libdragon -j4 && make -C libdragon install && make -C libdragon tools -j4 && make -C libdragon tools-install && make && ls -la"
+          sudo apt-get update
+          sudo apt-get install -y build-essential libpng-dev libmpfr-dev libmpc-dev libgmp-dev texinfo zlib1g-dev
+          mkdir -p deb
+          gh release download toolchain-continuous-prerelease --repo DragonMinded/libdragon --pattern '*x86_64*.deb' --dir deb || true
+          if ls deb/*.deb >/dev/null 2>&1; then
+            sudo dpkg -i deb/*.deb || true
+            sudo chown -R "$USER" /opt/libdragon || true
+          fi
+          if [ -x /opt/libdragon/bin/mips64-libdragon-elf-gcc ]; then
+            echo "Usando compilador ya hecho"
+            echo "N64_INST=/opt/libdragon" >> "$GITHUB_ENV"
+          else
+            echo "Compilando el compilador desde cero (tarda bastante)..."
+            export N64_INST="$HOME/n64"
+            mkdir -p "$N64_INST"
+            cd libdragon/tools
+            ./build-toolchain.sh
+            echo "N64_INST=$HOME/n64" >> "$GITHUB_ENV"
+          fi
+
+      - name: Compilar libdragon y el juego
+        run: |
+          export PATH="$N64_INST/bin:$PATH"
+          make -C libdragon -j4
+          make -C libdragon install
+          make -C libdragon tools -j4
+          make -C libdragon tools-install
+          make
+          ls -la
 
       - name: Subir ROM
         uses: actions/upload-artifact@v4
