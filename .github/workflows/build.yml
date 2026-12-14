@@ -1,0 +1,30 @@
+name: Compilar ROM N64
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Crear Makefile
+        run: |
+          printf '%s\n' 'BUILD_DIR=build' 'include $(N64_INST)/include/n64.mk' '' 'OBJS = $(BUILD_DIR)/main.o' '' 'all: blockland64.z64' '' '$(BUILD_DIR)/blockland64.elf: $(OBJS)' '' 'blockland64.z64: N64_ROM_TITLE = "BLOCKLAND 64"' > Makefile
+          cat Makefile
+
+      - name: Descargar libdragon
+        run: git clone --depth 1 --branch trunk https://github.com/DragonMinded/libdragon.git libdragon
+
+      - name: Compilar (libdragon + juego)
+        run: |
+          docker run --rm --entrypoint bash -v "$PWD":/work -w /work ghcr.io/dragonminded/libdragon:latest -c "make -C libdragon -j4 && make -C libdragon install && make -C libdragon tools -j4 && make -C libdragon tools-install && make && ls -la"
+
+      - name: Subir ROM
+        uses: actions/upload-artifact@v4
+        with:
+          name: blockland64-rom
+          path: blockland64.z64
+          if-no-files-found: error
